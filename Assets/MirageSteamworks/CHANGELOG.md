@@ -1,3 +1,11 @@
+## [2.0.4](https://github.com/MirageNet/MirageSteamworks/compare/v2.0.3...v2.0.4) (2026-12-14)
+
+
+### Bug Fixes
+
+* close connections that fail before connected ([2ef6692](https://github.com/MirageNet/MirageSteamworks/commit/2ef66920c1f60d43b6705f50234952f75688d6a5))
+* receiving multiple batches per tick on server, with configurable limit ([b67ee90](https://github.com/MirageNet/MirageSteamworks/commit/b67ee90861fd15a4e718cc163789f9e3d49231d3))
+
 ## [2.0.3](https://github.com/MirageNet/MirageSteamworks/compare/v2.0.2...v2.0.3) (2026-04-13)
 
 
