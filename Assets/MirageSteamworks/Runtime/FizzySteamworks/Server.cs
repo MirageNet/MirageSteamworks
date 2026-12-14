@@ -11,6 +11,9 @@ namespace Mirage.SteamworksSocket
         public delegate bool AcceptConnectionCallback(SteamNetConnectionStatusChangedCallback_t param);
 
         private readonly AcceptConnectionCallback acceptCallback;
+        private readonly int maxReceiveBatches;
+        /// <summary>cached so warning can be logged every tick without allocating</summary>
+        private readonly string receiveLimitWarning;
 
         private HSteamListenSocket listenSocket;
         private HSteamNetPollGroup pollGroup;
@@ -22,9 +25,13 @@ namespace Mirage.SteamworksSocket
         /// <summary>used to avoid logging "missing connection" after disconnect</summary>
         private readonly List<HSteamNetConnection> recentlyDisconnected = new List<HSteamNetConnection>();
 
-        public Server(bool gameServer, int maxBufferSize, bool noNagle, AcceptConnectionCallback acceptCallback) : base(gameServer, maxBufferSize, noNagle)
+        public Server(bool gameServer, int maxBufferSize, bool noNagle, AcceptConnectionCallback acceptCallback, int maxReceiveBatches) : base(gameServer, maxBufferSize, noNagle)
         {
+            if (maxReceiveBatches < 1)
+                throw new ArgumentException($"maxReceiveBatches must be at least 1, Value={maxReceiveBatches}", nameof(maxReceiveBatches));
             this.acceptCallback = acceptCallback;
+            this.maxReceiveBatches = maxReceiveBatches;
+            receiveLimitWarning = $"Server hit receive limit of {maxReceiveBatches * MAX_MESSAGES} messages in one tick, remaining messages will be delayed. Increase MaxReceiveBatches if this happens often";
             if (gameServer)
                 c_onConnectionChange = Callback<SteamNetConnectionStatusChangedCallback_t>.CreateGameServer(OnConnectionStatusChanged);
             else
@@ -239,35 +246,53 @@ namespace Mirage.SteamworksSocket
             if (connections.Count == 0)
                 return;
 
-            var messageCount = GameServer
-                ? SteamGameServerNetworkingSockets.ReceiveMessagesOnPollGroup(pollGroup, receivePtrs, receivePtrs.Length)
-                : SteamNetworkingSockets.ReceiveMessagesOnPollGroup(pollGroup, receivePtrs, receivePtrs.Length);
-
-            for (var i = 0; i < messageCount; i++)
+            // poll group is shared by all connections, so keep receiving until it is empty,
+            // otherwise one connection sending a lot would delay messages for everyone
+            var hitReceiveLimit = true;
+            for (var batch = 0; batch < maxReceiveBatches; batch++)
             {
-                try
+                var messageCount = GameServer
+                    ? SteamGameServerNetworkingSockets.ReceiveMessagesOnPollGroup(pollGroup, receivePtrs, receivePtrs.Length)
+                    : SteamNetworkingSockets.ReceiveMessagesOnPollGroup(pollGroup, receivePtrs, receivePtrs.Length);
+
+                for (var i = 0; i < messageCount; i++)
                 {
-                    var msg = Marshal.PtrToStructure<SteamNetworkingMessage_t>(receivePtrs[i]);
-                    if (connections.TryGetValue(msg.m_conn, out var conn))
+                    try
                     {
-                        var span = new ReadOnlySpan<byte>(msg.m_pData.ToPointer(), msg.m_cbSize);
-                        CallOnData(conn, span);
-                    }
-                    else
-                    {
-                        // check list so we can avoid logging if we have disconnected from the CallOnData call
-                        if (!recentlyDisconnected.Contains(msg.m_conn))
+                        var msg = Marshal.PtrToStructure<SteamNetworkingMessage_t>(receivePtrs[i]);
+                        if (connections.TryGetValue(msg.m_conn, out var conn))
                         {
-                            Debug.LogWarning($"Failed to find connection for {msg.m_conn}");
+                            var span = new ReadOnlySpan<byte>(msg.m_pData.ToPointer(), msg.m_cbSize);
+                            CallOnData(conn, span);
+                        }
+                        else
+                        {
+                            // check list so we can avoid logging if we have disconnected from the CallOnData call
+                            if (!recentlyDisconnected.Contains(msg.m_conn))
+                            {
+                                Debug.LogWarning($"Failed to find connection for {msg.m_conn}");
+                            }
                         }
                     }
+                    finally
+                    {
+                        // Release memory back to Steam after the event returns
+                        SteamNetworkingMessage_t.Release(receivePtrs[i]);
+                    }
                 }
-                finally
+
+                // less than a full batch means steam has no more messages queued
+                if (messageCount < receivePtrs.Length)
                 {
-                    // Release memory back to Steam after the event returns
-                    SteamNetworkingMessage_t.Release(receivePtrs[i]);
+                    hitReceiveLimit = false;
+                    break;
                 }
             }
+
+            // remaining messages wait till next tick, so the rest of the game loop can still run.
+            // warn every tick so server hosts can see how long it lasted and know to increase MaxReceiveBatches
+            if (hitReceiveLimit)
+                Debug.LogWarning(receiveLimitWarning);
 
             recentlyDisconnected.Clear();
         }

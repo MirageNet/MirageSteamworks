@@ -50,6 +50,9 @@ namespace Mirage.SteamworksSocket
         public bool noNagle = true;
         [Tooltip("Use a max packet size smaller than steams built in one, steams default is 524288 bytes. 1198 is the 1280 MTU minus the headers for ipv4, udp and steam (largest steam header seems to be 54) or use 1178 for ipv6")]
         [SerializeField] private int maxPacketSize = 1198;
+        [Tooltip("Max receive calls per tick on server, each call receives up to 256 messages. Limit stops a flood of messages from stalling the rest of the game loop, increase it for servers with many players")]
+        [Min(1)]
+        public int MaxReceiveBatches = 4;
 
         /// <summary>
         /// Accept callback for steam connections. Used on server.
@@ -61,7 +64,7 @@ namespace Mirage.SteamworksSocket
 
         public override ISocket CreateServerSocket()
         {
-            var server = new Server(GameServer, MaxPacketSize, noNagle, AcceptCallback);
+            var server = new Server(GameServer, MaxPacketSize, noNagle, AcceptCallback, MaxReceiveBatches);
             return new SteamSocket(server);
         }
 
