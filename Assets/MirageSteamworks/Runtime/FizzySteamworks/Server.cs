@@ -162,6 +162,15 @@ namespace Mirage.SteamworksSocket
                 Debug.LogWarning($"Connection {conn} was closed by peer or problem detected, Reason: {reason}, Debug: {debug}");
                 InternalDisconnect(conn, reason, "Connection closed by peer or problem detected.");
             }
+            else
+            {
+                // failed before Connected, so it was never added to connections.
+                // steam still needs CloseConnection to free the handle
+                if (GameServer)
+                    _ = SteamGameServerNetworkingSockets.CloseConnection(param.m_hConn, k_ESteamNetConnectionEnd_App_Generic, "Closed before connected", false);
+                else
+                    _ = SteamNetworkingSockets.CloseConnection(param.m_hConn, k_ESteamNetConnectionEnd_App_Generic, "Closed before connected", false);
+            }
         }
 
         public void Disconnect(SteamConnection conn, int? reason, string debugStr = null)
